@@ -1865,10 +1865,12 @@
    * addition is reopening the tray between looks, because it does not repaint
    * itself the way the BI panel does.
    */
-  async function collectOrderReport(before, params) {
+  async function collectOrderReport(before, params, exportDef) {
     const wanted = normalizeShopeeName(String(params.expectedName || ''));
-    const deadline = Date.now() + 600000; // 10 min — Shopee builds these slowly
+    const started = Date.now();
+    let deadline = started + 600000; // 10 min — Shopee builds these slowly
     let looks = 0;
+    let reRequested = false;
 
     for (;;) {
       checkCancel();
@@ -1895,7 +1897,22 @@
             normalizeShopeeName(ready.name).replace(/\.[^.]+$/, '') ||
             params.fallbackBase
         });
-        return { ...result, looks, listedBefore: before.length };
+        return { ...result, looks, reRequested, listedBefore: before.length };
+      }
+
+      // Shopee lists an Orders export the moment it accepts it, as a row still
+      // building. Nothing at all after two minutes means the request was
+      // dropped (it does this, silently, to one that follows another too
+      // closely), so ask once more rather than wait out the full ten minutes.
+      if (!fresh.length && !reRequested && exportDef && Date.now() - started > 120000) {
+        reRequested = true;
+        report(`Shopee has not listed ${params.expectedName} — asking for it again…`);
+        const again = await triggerOrderExport(exportDef, params);
+        before = pending ? pending.before : before;
+        pending = null;
+        deadline = Date.now() + 600000;
+        if (again && again.rateLimited) report('Shopee asked to wait; it was asked again after that.');
+        continue;
       }
 
       if (fresh.length) {
@@ -1906,8 +1923,10 @@
 
       if (Date.now() > deadline) {
         throw new AppError(
-          `Waited 10 minutes and ${params.expectedName} never appeared as a new ` +
-            'report. Shopee may have turned the request down — nothing was ' +
+          (reRequested
+            ? `Asked Shopee twice and ${params.expectedName} never appeared as a new report. `
+            : `Waited 10 minutes and ${params.expectedName} never appeared as a new report. `) +
+            'Shopee may have turned the request down — nothing was ' +
             'downloaded, rather than hand back an older file of the same name.'
         );
       }
@@ -2037,7 +2056,7 @@
     pending = null;
 
     if (exportDef.kind === 'order') {
-      return collectOrderReport(before, params);
+      return collectOrderReport(before, params, exportDef);
     }
     if (exportDef.key === 'gmv_max') {
       return downloadGmvMax(before, params.fallbackBase);

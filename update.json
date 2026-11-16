@@ -1,6 +1,8 @@
 {
-  "version": "1.34.5",
+  "version": "1.34.6",
   "notes": [
+    "Downloads: fixes \"Orders (previous 30 days)\" failing on every run since 13 Nov. Shopee was quietly ignoring the second Orders request because it came too soon after the first; the two are now at least 45 seconds apart, and if Shopee still has not listed it after 2 minutes, it is asked for once more.",
+    "Downloads: when an Orders report fails, orders-log.txt is now actually saved in the run folder (it never was, because of a bug).",
     "TikTok Studio opens at most once every 25 minutes, whoever asks, so it stops popping up while you browse",
     "Send to TikTok: when this Chrome is not signed in to TikTok, it now says so, instead of asking you to log in to Shopee Seller Center.",
     "TikTok videos: fixes \"TikTok did not finish loading the page\" when ProfitLens fetches a video, cover or creator through your Chrome. A TikTok tab that is held back in the background is brought forward for a moment, then you are returned to the tab you were on.",

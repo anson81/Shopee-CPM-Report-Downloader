@@ -1108,14 +1108,17 @@ async function recordHistory(selected) {
   }
 }
 
-/** How many Orders exports this run is actually doing. */
-function selectedOrderCount() {
-  return EXPORTS.filter(
-    (e) =>
-      e.kind === 'order' &&
-      state.results[e.id] &&
-      state.results[e.id].status !== 'skipped'
-  ).length;
+/** Spacing Shopee needs between two Orders export requests. */
+const ORDER_REQUEST_GAP_MS = 45000;
+
+/** A base64 data: URL for UTF-8 text, the only form saveFile() accepts. */
+function textDataUrl(text) {
+  const bytes = new TextEncoder().encode(String(text));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return `data:text/plain;charset=utf-8;base64,${btoa(binary)}`;
 }
 
 /** One line in orders-log.txt. */
@@ -1279,6 +1282,21 @@ async function runPhase(slots, phase, label) {
       params.initialWaitMs = 2000; // preloadTabs already did the long settle
 
       if (phase === 'triggerExport' && slot.ex.kind === 'order') {
+        // Shopee ignores a second Orders export that follows the first too
+        // closely - no toast, no error, the request simply never reaches My
+        // Reports. Seen 13-16 Nov 2026: requests ~15-20s apart lost the
+        // previous-30-days export every time; ~30s apart (6 and 9 Nov) worked.
+        const since = Date.now() - (state.lastOrderRequestAt || 0);
+        if (state.lastOrderRequestAt && since < ORDER_REQUEST_GAP_MS) {
+          const waitMs = ORDER_REQUEST_GAP_MS - since;
+          setResult(slot.ex.id, {
+            detail: `Waiting ${Math.ceil(waitMs / 1000)}s so Shopee takes the second Orders request…`
+          });
+          logOrder(`#${slot.ex.id} trigger: waiting ${Math.ceil(waitMs / 1000)}s after the last Orders request`);
+          await sleep(waitMs);
+          if (state.cancel) throw new AppError(ERR.CANCELLED);
+          setResult(slot.ex.id, { detail: label });
+        }
         logOrder(
           `#${slot.ex.id} trigger: asking for ${params.orderRangeText} -> ${params.expectedName}`
         );
@@ -1302,11 +1320,8 @@ async function runPhase(slots, phase, label) {
               `(${res.listedBefore} report(s) listed beforehand)`
           );
         }
-        // Space the two Orders requests. Both hit the same page, and Shopee
-        // turns down a repeat it thinks is too soon with a toast rather than
-        // an error. 34s apart was seen working; this keeps a similar margin
-        // without holding up the other reports, which are already triggered.
-        if (selectedOrderCount() > 1) await sleep(15000);
+        // The gap to the next Orders request is measured from here (see above).
+        state.lastOrderRequestAt = Date.now();
       }
 
       slot.lastResult = res;
@@ -1365,6 +1380,9 @@ async function runFurious(selected) {
       assertNotStale(slot.ex, name);
       assertExpectedMonth(slot.ex, name, params);
       if (slot.ex.kind === 'order') {
+        if (res.reRequested) {
+          logOrder(`#${slot.ex.id} collect: Shopee had not listed the first request; asked again`);
+        }
         logOrder(
           `#${slot.ex.id} collect: saved as ${name} after ${res.looks || '?'} look(s)` +
             (strayPath ? ` (Chrome had put it in ${strayPath}; fetched again)` : '')
@@ -2251,6 +2269,7 @@ async function runExports(ids, mode) {
   state.tiktokCampaigns = null;
   state.tiktokVideos = null;
   state.orderLog = [];
+  state.lastOrderRequestAt = 0;
   // A stray from yesterday must not be reported against today.
   state.strays = [];
   state.lastSavedPath = '';
@@ -2358,10 +2377,10 @@ async function runExports(ids, mode) {
   if (state.orderLog.length && (ordersFailed || state.error)) {
     try {
       const text = state.orderLog.join('\r\n') + '\r\n';
-      await saveFile(
-        `data:text/plain;charset=utf-8,${encodeURIComponent(text)}`,
-        'orders-log.txt'
-      );
+      // saveFile() hands everything after the comma to the writer as base64.
+      // This used to pass URL-encoded text, which the writer could not decode,
+      // so the log was never saved and the failure was silent.
+      await saveFile(textDataUrl(text), 'orders-log.txt');
     } catch (_) {
       /* a missing log must never sink a run that otherwise worked */
     }
