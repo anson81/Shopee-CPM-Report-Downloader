@@ -59,6 +59,32 @@ test("pageFindCreators takes TikTok's id from item_id, not Affiliate Center's vi
   assert.deepStrictEqual(JSON.parse(JSON.stringify(r.links.map((l) => l.videoId))), ['7699863396191128884']);
 });
 
+test('pageFindCreators reads several pages of 12, stops at a short page, and keeps no contact', async () => {
+  const pageOf = (n, page) => ({
+    code: 0,
+    creator_profile_list: Array.from({ length: n }, (_, i) => ({ handle: { value: `c${page}_${i}` }, units_sold: { value: 5 }, email: { value: 'x@y' }, gmv_level: { value: 'L3' } })),
+  });
+  const asked = [];
+  sandbox.location = { search: '?shop_id=749', pathname: '/affiliate/creator' };
+  sandbox.URLSearchParams = URLSearchParams;
+  sandbox.setTimeout = (fn) => fn();
+  sandbox.XMLHttpRequest = class {
+    open() {}
+    setRequestHeader() {}
+    send(body) {
+      const page = JSON.parse(body).pagination.page;
+      asked.push(page);
+      this.responseText = JSON.stringify(pageOf(page === 0 ? 12 : 3, page));
+      this.onload();
+    }
+  };
+  const r = await W.pageFindCreators('batwing', 5);
+  assert.deepStrictEqual(asked, [0, 1]);
+  assert.strictEqual(r.creators.length, 15);
+  assert.strictEqual(r.creators[0].raw.gmv_level, 'L3');
+  assert.strictEqual('email' in r.creators[0].raw, false);
+});
+
 test('pageFillCaption replaces the file name through the editor, picks each hashtag from the list, and never types', async () => {
   const text = 'Lembut gila\n\n#ootd #baju #tiadalist';
   const file = 'profitlens-g2.mp4';

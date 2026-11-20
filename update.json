@@ -1,6 +1,7 @@
 {
-  "version": "1.34.6",
+  "version": "1.35.0",
   "notes": [
+    "Find creators: ProfitLens can read Shopee's KOL Marketplace and your affiliate orders (Affiliate Marketing → Conversion Report), and search creators in TikTok Affiliate Center, in a background tab when you press Find or Update. Read-only: it never invites, collaborates or sends a sample.",
     "Downloads: fixes \"Orders (previous 30 days)\" failing on every run since 13 Nov. Shopee was quietly ignoring the second Orders request because it came too soon after the first; the two are now at least 45 seconds apart, and if Shopee still has not listed it after 2 minutes, it is asked for once more.",
     "Downloads: when an Orders report fails, orders-log.txt is now actually saved in the run folder (it never was, because of a bug).",
     "TikTok Studio opens at most once every 25 minutes, whoever asks, so it stops popping up while you browse",
@@ -44,6 +45,7 @@
     "icons/icon16.png",
     "icons/icon48.png",
     "lib/campaigns.js",
+    "lib/creators.js",
     "lib/diagnostics.js",
     "lib/nominations.js",
     "lib/safe-name.js",

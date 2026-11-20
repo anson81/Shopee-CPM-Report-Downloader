@@ -2168,6 +2168,68 @@
     return { nominations, nominationErrors };
   }
 
+  /* ---------------------------------------------------------------- *
+   * Find creators (ProfitLens): KOL Marketplace and the Conversion
+   * Report, read with the session cookie. Read-only — nothing here
+   * invites, collaborates or sends a sample.
+   * ---------------------------------------------------------------- */
+  const gap = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function signedInShop() {
+    try {
+      const shop = (await sellerApi('GET', '/api/selleraccount/shop_info/')).data;
+      return shop && shop.shop_id ? String(shop.shop_id) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function readKolCreators(request) {
+    const C = self.SRD_Creators;
+    const shopId = await signedInShop();
+    if (!shopId) return { ok: false, error: ERR.NOT_LOGGED_IN };
+    const rows = [];
+    const pages = Math.min(C.KOL_MAX_PAGES, Math.max(1, Number(request && request.pages) || C.KOL_MAX_PAGES));
+    let total = null;
+    for (let i = 0; i < pages; i++) {
+      if (i) await gap(C.GAP_MS);
+      let res;
+      try {
+        res = await sellerApi('POST', '/api/v3/affiliateplatform/creator/list', C.kolBody(request, i * C.KOL_PAGE));
+      } catch (e) {
+        if (rows.length) break;
+        return { ok: false, error: `Shopee's KOL Marketplace refused: ${(e && e.message) || e}` };
+      }
+      const data = (res && res.data) || {};
+      total = data.total_count != null ? data.total_count : total;
+      rows.push(...(data.list || []));
+      if (!data.has_more) break;
+    }
+    return { ok: true, shopId, rows, total };
+  }
+
+  async function readAffiliateConversions(request) {
+    const C = self.SRD_Creators;
+    const shopId = await signedInShop();
+    if (!shopId) return { ok: false, error: ERR.NOT_LOGGED_IN };
+    const w = C.conversionWindow(Math.min(90, Math.max(1, Number(request && request.days) || 60)));
+    const rows = [];
+    for (let page = 1; page <= C.CONVERSION_MAX_PAGES; page++) {
+      if (page > 1) await gap(C.GAP_MS);
+      let res;
+      try {
+        res = await sellerApi('GET', C.conversionUrl(w.from, w.to, page));
+      } catch (e) {
+        if (rows.length) break;
+        return { ok: false, error: `Shopee's Conversion Report refused: ${(e && e.message) || e}` };
+      }
+      const list = ((res && res.data) || {}).list || [];
+      rows.push(...list.map(C.slimConversion));
+      if (list.length < C.CONVERSION_PAGE) break;
+    }
+    return { ok: true, shopId, rows };
+  }
+
   async function captureCampaigns() {
     const C = self.SRD_Campaigns;
     let shop;
@@ -2499,6 +2561,10 @@
         return nominateCampaign(msg.request);
       case 'verifyNomination':
         return verifyNomination(msg.request);
+      case 'readKolCreators':
+        return readKolCreators(msg.request);
+      case 'readAffiliateConversions':
+        return readAffiliateConversions(msg.request);
 
       case 'checkLogin': {
         startHeartbeat();

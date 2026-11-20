@@ -2213,6 +2213,41 @@ async function verifyNomination(request) {
   return inSessionTab(request, 'verifyNomination');
 }
 
+/* Find creators (ProfitLens): Seller Centre's Affiliate Marketing in a
+ * background tab, read with the session cookie. Read-only — nothing invites,
+ * collaborates or sends a sample. ProfitLens's page saves what comes back. */
+const AFFILIATE_URL = 'https://seller.shopee.com.my/portal/web-seller-affiliate/homepage';
+
+async function inAffiliateTab(type, request) {
+  let tabId = null;
+  try {
+    const tab = await chrome.tabs.create({ url: AFFILIATE_URL, active: false });
+    tabId = tab.id;
+    await awaitTabLoad(tabId);
+    await waitForContentScript(tabId);
+    const res = await sendToContent(tabId, { type, request: request || {} });
+    if (!res) return { ok: false, error: 'Seller Centre did not answer' };
+    if (res.error === ERR.NOT_LOGGED_IN) return { ok: false, error: 'Not logged in to Shopee Seller Centre' };
+    return res;
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || String(e) };
+  } finally {
+    if (tabId != null) {
+      try {
+        await chrome.tabs.remove(tabId);
+      } catch (_) {
+        /* already gone */
+      }
+    }
+  }
+}
+
+function findTikTokCreators(query) {
+  const q = String(query || '').trim().replace(/^@/, '');
+  if (!q) return Promise.resolve({ ok: false, error: 'Nothing to search for' });
+  return readTikTokPage('https://affiliate.tiktok.com/connection/creator?shop_region=MY', TikTokWeb.pageFindCreators, [q, 5]);
+}
+
 /* Seller Centre's session page in a background tab, one message to it, and
  * the tab closed whatever happened. */
 async function inSessionTab(request, type) {
@@ -2618,6 +2653,19 @@ async function handle(msg, sender) {
       if (msg.type === 'readTikTokVideoCover') return readTikTokVideoCover(msg.url);
       if (msg.type === 'readTikTokStudioPosts') return readTikTokStudioPosts();
       return msg.type === 'readCreatorVideos' ? readCreatorVideos(msg.username) : readTikTokVideoFile(msg.url);
+    }
+
+    // Find creators, from ProfitLens's page. Read-only; the page saves the rows itself.
+    case 'findShopeeCreators':
+    case 'readShopeeConversions':
+    case 'findTikTokCreators': {
+      const from = sender && sender.url ? sender.url : '';
+      const settings = await getPushSettings();
+      const allowed = [settings.profitLensOrigin, 'https://profitlens.my', 'http://localhost', 'http://127.0.0.1'].filter(Boolean);
+      if (!allowed.some((o) => from.startsWith(o))) return { ok: false, error: 'Only ProfitLens can ask for this' };
+      if (msg.type === 'findTikTokCreators') return findTikTokCreators(msg.query);
+      if (msg.type === 'findShopeeCreators') return inAffiliateTab('readKolCreators', msg.request);
+      return inAffiliateTab('readAffiliateConversions', msg.request);
     }
 
     case 'readTikTokVideoLinks': {
