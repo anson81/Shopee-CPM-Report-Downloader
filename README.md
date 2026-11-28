@@ -99,8 +99,8 @@ The whole run is then filed under that day's folder, not today's.
 | 3 | By Day | 3 days ago |
 | 4 | Past 7 Days | the last 7 days |
 | 5 | By Week | last week |
-| 6 | Ads Overall | Shopee's own range |
-| 7 | Ads GMV MAX | Shopee's own range |
+| 6 | Ads Overall | Same 7 days as Past 7 Days (set in the Ads page address) |
+| 7 | Ads GMV MAX | Same 7 days as Past 7 Days |
 | 8 | Past 30 Days | the last 30 days |
 | 9 | Orders (last 30 days) | the 30 days ending yesterday |
 | 10 | Orders (previous 30 days) | the 30 days before that |

@@ -550,15 +550,8 @@
    * [0] = year, [1] = month. Clicking [0] jumps a whole year.
    */
   async function pickCalendarDay(panel, params, failMessage) {
-    for (let i = 0; i < (params.monthsBack || 0); i++) {
-      const prevs = $$('.eds-picker-header__prev').filter(isVisible);
-      const monthPrev = prevs[1];
-      if (!monthPrev) throw new AppError(failMessage);
-      fullClick(monthPrev);
-      await wait(1000);
-    }
-
-    const datePanel = $$vis('.eds-date-picker-panel__date')[0] || panel;
+    const datePanel =
+      (await stepToMonth(params, failMessage)) || $$vis('.eds-date-picker-panel__date')[0] || panel;
     const target = String(params.targetDay);
 
     const cell = await waitFor(
@@ -578,6 +571,80 @@
     fullClick(cell);
     await wait(1000);
     return true;
+  }
+
+  /**
+   * { month: 0-11, year } a By Day / By Week panel shows, from its header, or
+   * null when the header says neither. Takes full or short month names
+   * ("November 2026", "Nov 2026"): this calendar's header was never recorded.
+   */
+  function biPanelMonth(panel) {
+    const header = panel.querySelector('.eds-picker-header');
+    const text = squash(header ? header.innerText || header.textContent : '');
+    const year = (text.match(/(20\d{2})/) || [])[1];
+    if (!year) return null;
+    const month = MONTH_NAMES.findIndex((name) =>
+      new RegExp(`(^|[^a-z])(${name}|${name.slice(0, 3)})([^a-z]|$)`, 'i').test(text)
+    );
+    if (month < 0) return null;
+    return { month, year: Number(year) };
+  }
+
+  /**
+   * Bring the calendar to the target month by READING the month it shows,
+   * and return the panel showing it.
+   *
+   * Until 1.35.1 this pressed the month-back arrow a counted number of times,
+   * assuming the calendar opens on the real current month. It does not always:
+   * on 28 Nov 2026 a run pinned to 27 Nov asked for 26 Nov with no presses and
+   * saved parentskudetail.20261026_20261026.xlsx: the calendar had been on
+   * October. A header nobody can read falls back to the count, and the file's
+   * name is checked afterwards either way (assertExpectedDates in background).
+   */
+  async function stepToMonth(params, failMessage) {
+    const panels = () => $$vis('.eds-date-picker-panel__date');
+    const readable = () => panels().filter((p) => biPanelMonth(p));
+    if (!params.targetYear || !params.targetMonth || !readable().length) {
+      for (let i = 0; i < (params.monthsBack || 0); i++) {
+        const prevs = $$('.eds-picker-header__prev').filter(isVisible);
+        const monthPrev = prevs[1];
+        if (!monthPrev) throw new AppError(failMessage);
+        fullClick(monthPrev);
+        await wait(1000);
+      }
+      return null;
+    }
+
+    const want = params.targetYear * 12 + params.targetMonth - 1;
+    const at = (p) => {
+      const m = biPanelMonth(p);
+      return m ? m.year * 12 + m.month : null;
+    };
+    const label = (n) => `${MONTH_NAMES[n % 12]} ${Math.floor(n / 12)}`;
+    for (let step = 0; step < 24; step++) {
+      checkCancel();
+      const hit = readable().find((p) => at(p) === want);
+      if (hit) return hit;
+      const panel = readable()[0];
+      const have = at(panel);
+      // Two arrows each side: prev = [year, month], next = [month, year].
+      const scope = panel.closest('.eds-date-picker-panel') || document;
+      const back = have > want;
+      const arrows = $$(back ? '.eds-picker-header__prev' : '.eds-picker-header__next', scope).filter(isVisible);
+      const arrow = arrows.length >= 2 ? (back ? arrows[1] : arrows[0]) : arrows[0];
+      if (!arrow) throw new AppError(failMessage);
+      fullClick(arrow);
+      await wait(800);
+      const after = readable()[0];
+      const now = after ? at(after) : null;
+      if (now === null || Math.abs(now - have) !== 1) {
+        throw new AppError(
+          `${failMessage} (the calendar went from ${label(have)} to ` +
+            `${now === null ? 'a month it does not name' : label(now)} instead of one month towards ${label(want)})`
+        );
+      }
+    }
+    throw new AppError(failMessage);
   }
 
   /**

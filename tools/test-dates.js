@@ -77,8 +77,8 @@ test('exportDates: an unpinned run counts back from today', () => {
   assert.equal(D.ymd(spans[3].from), '2026-08-09'); // By Day
   assert.equal(D.ymd(spans[4].from), '2026-08-04'); // Past 7 Days
   assert.equal(D.ymd(spans[4].to), '2026-08-10');
-  assert.equal(spans[6], null); // Ads: Shopee's own range
-  assert.equal(spans[7], null);
+  assert.equal(D.ymd(spans[6].from), D.ymd(spans[4].from)); // Ads follow Past 7 Days (1.35.1)
+  assert.equal(D.ymd(spans[7].to), D.ymd(spans[4].to));
 });
 
 test('exportDates: a pinned date moves the whole run', () => {
@@ -259,4 +259,32 @@ test('orderRangeText matches what the modal displays', () => {
   const b = D.orderBlocks(on(2026, 8, 11), '');
   assert.equal(D.orderRangeText(b.recent), '2026/07/12 – 2026/08/10');
   assert.equal(D.orderRangeText(b.previous), '2026/06/12 – 2026/07/11');
+});
+
+// 1.35.1: the Ads exports follow Past 7 Days (Infinite AI, 28 Nov 2026).
+test('Ads cover exactly what Past 7 Days covers, on a normal and a pinned run', () => {
+  const now = on(2026, 11, 28);
+  const normal = D.exportDates(now, '');
+  assert.equal(D.ymd(normal[6].from), '2026-11-21');
+  assert.equal(D.ymd(normal[6].to), '2026-11-27');
+  assert.deepEqual([D.ymd(normal[7].from), D.ymd(normal[7].to)], [D.ymd(normal[4].from), D.ymd(normal[4].to)]);
+  const pinned = D.exportDates(now, '2026-11-27');
+  assert.equal(D.ymd(pinned[6].from), D.ymd(pinned[4].from));
+  assert.equal(D.ymd(pinned[6].to), D.ymd(pinned[4].to));
+});
+
+test('adsUrl asks for whole Malaysian days, as the live page showed 21/11 - 27/11', () => {
+  const url = D.adsUrl('https://seller.shopee.com.my/portal/marketing/pas/index', { from: on(2026, 11, 21), to: on(2026, 11, 27) });
+  assert.equal(
+    url,
+    'https://seller.shopee.com.my/portal/marketing/pas/index?from=1795190400&to=1795795199&type=new_cpc_homepage&group=custom'
+  );
+});
+
+test('expectedFileCheck names the Product Performance file and the Ads dates', () => {
+  const now = on(2026, 11, 28);
+  assert.deepEqual({ ...D.expectedFileCheck(2, 'bi', now, '2026-11-27') }, { exact: 'parentskudetail.20261126_20261126.xlsx' });
+  assert.deepEqual({ ...D.expectedFileCheck(6, 'ads', now, '') }, { contains: '21_11_2026-27_11_2026' });
+  assert.equal(D.expectedFileCheck(8, 'bi', now, ''), null); // Past 30 Days: Shopee's own range
+  assert.equal(D.expectedFileCheck(9, 'order', now, ''), null);
 });

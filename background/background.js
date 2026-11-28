@@ -464,9 +464,14 @@ function exportDates(now, realtimeDate) {
     3: { from: addDays(base, -2), to: addDays(base, -2) },
     4: p7,
     5: { from: weekStart, to: addDays(weekStart, 6) },
-    // Shopee picks the Ads range itself — do not claim a date we do not set.
-    6: null,
-    7: null,
+    // The Ads page takes its range from the address (from/to), so both Ads
+    // exports are set to exactly what Past 7 Days covers. Infinite AI reads
+    // the Ads files against the Past 7 Day file and refuses a mismatch
+    // ("Dates do not match", 28 Nov 2026): Shopee's own Ads default is the
+    // 7 days ENDING TODAY, one day later than Past 7 Days, and a pinned run
+    // was a whole week off. See adsUrl().
+    6: p7,
+    7: p7,
     // Same reasoning for Past 30 Days: it is Shopee's own rolling button.
     8: null,
     9: blocks.recent,
@@ -527,6 +532,49 @@ function dateLabel(span) {
   return from === to ? from : `${from} – ${to}`;
 }
 
+/** The two Ads exports. Their range is Past 7 Days', in files of another kind. */
+const ADS_IDS = [6, 7];
+
+/**
+ * Midnight starting a calendar day, Malaysian time, in Unix seconds — what the
+ * Ads page's from/to take. Worked out from the date itself, not the machine's
+ * clock zone, so a PC set to another zone still asks for Malaysian days.
+ */
+function mytSeconds(d) {
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 1000 - 8 * 3600;
+}
+
+/**
+ * The Ads page address for a span. Read live 28 Nov 2026: Shopee's own Ads
+ * page keeps its range in the address
+ * (`?from=1795276800&to=1795881599&type=new_cpc_homepage&group=last_week`,
+ * 22–28 Nov), and opened with `group=custom` and our own from/to it showed
+ * "21/11 - 27/11 (GMT+8)". The Export menu exports the range on screen.
+ */
+function adsUrl(base, span) {
+  const from = mytSeconds(span.from);
+  const to = mytSeconds(span.to) + 86399;
+  return `${base}?from=${from}&to=${to}&type=new_cpc_homepage&group=custom`;
+}
+
+/** The dates in an Ads file's name: Shopee-Ads-Overall-Data-21_11_2026-27_11_2026.csv. */
+function adsFileDates(span) {
+  const dmy = (d) => `${pad(d.getDate())}_${pad(d.getMonth() + 1)}_${d.getFullYear()}`;
+  return `${dmy(span.from)}-${dmy(span.to)}`;
+}
+
+/**
+ * What the file that comes back must be called, or say: '' when its range is
+ * Shopee's own and not known here (Past 30 Days, Orders — checked elsewhere).
+ * Product Performance names the whole span; Ads files carry it in the middle.
+ */
+function expectedFileCheck(id, kind, now, realtimeDate) {
+  const span = exportDates(now, realtimeDate)[id];
+  if (!span) return null;
+  if (kind === 'bi') return { exact: performanceFilename(span) };
+  if (kind === 'ads') return { contains: adsFileDates(span) };
+  return null;
+}
 /* PURE-DATES-END */
 
 /**
@@ -542,7 +590,8 @@ function duplicateExports(ids, realtimeDate) {
   const dupes = {};
   for (const id of ids) {
     const span = spans[id];
-    if (!span) continue; // Ads: Shopee chooses the range, never a known clash
+    // Ads share Past 7 Days' range on purpose, in files of their own kind.
+    if (!span || ADS_IDS.includes(id)) continue;
     const key = `${ymd(span.from)}_${ymd(span.to)}`;
     if (seen.has(key)) dupes[id] = seen.get(key);
     else seen.set(key, id);
@@ -578,6 +627,10 @@ function computeParams(ex, realtimeDate) {
     params.useCalendarDate = true;
     params.targetDate = ymd(target);
     params.targetDay = target.getDate();
+    params.targetMonth = target.getMonth() + 1;
+    params.targetYear = target.getFullYear();
+    // Only the fallback now: the calendar reads the month it shows and steps
+    // to the target (pickCalendarDay). It does not always open on this month.
     params.monthsBack = monthsBetween(now, target);
   };
 
@@ -1181,6 +1234,28 @@ function assertExpectedMonth(ex, filename, params) {
 }
 
 /**
+ * Every Product Performance and Ads file names the days it holds, and we know
+ * which days we asked for, so a wrong one fails here instead of ticking green.
+ *
+ * Why (28 Nov 2026): a run pinned to 27 Nov saved
+ * parentskudetail.20261026_20261026.xlsx as "Yesterday" — 26 October, not 26
+ * November — and Infinite AI filed it as the day before. Nothing checked.
+ */
+function assertExpectedDates(ex, filename) {
+  if (!filename) return;
+  const check = expectedFileCheck(ex.id, ex.kind, new Date(), state.realtimeDate);
+  if (!check) return;
+  const ok = check.exact ? filename === check.exact : filename.includes(check.contains);
+  if (ok) return;
+  const wanted = check.exact || `a file for ${check.contains.replace(/_/g, '/')}`;
+  throw new AppError(
+    `Shopee gave us "${filename}" but we asked for ${wanted} — the wrong dates were picked. ` +
+      `That file is in the folder under its own name and will not be sent to ProfitLens. ` +
+      `Run export #${ex.id} again; if it repeats, copy diagnostics.`
+  );
+}
+
+/**
  * Fast n Furious — the only way a run happens.
  *
  * One tab per export, then every tab is walked through each phase before the
@@ -1205,10 +1280,16 @@ function assertExpectedMonth(ex, filename, params) {
  * Tabs are still driven one at a time within a phase — Chrome throttles timers
  * in background tabs, so the tab being touched has to be the visible one.
  */
+/** Where a report's tab opens. Ads carry Past 7 Days' range in the address. */
+function pageUrlFor(ex) {
+  if (ex.kind !== 'ads') return ex.url;
+  return adsUrl(ex.url, exportDates(new Date(), state.realtimeDate)[ex.id]);
+}
+
 async function preloadTabs(selected) {
   const tabs = [];
   for (const ex of selected) {
-    const tab = await chrome.tabs.create({ url: ex.url, active: false });
+    const tab = await chrome.tabs.create({ url: pageUrlFor(ex), active: false });
     trackTab(tab.id);
     tabs.push({ ex, tabId: tab.id });
     setResult(ex.id, { status: 'running', detail: 'Loading page…' });
@@ -1379,6 +1460,7 @@ async function runFurious(selected) {
       });
       assertNotStale(slot.ex, name);
       assertExpectedMonth(slot.ex, name, params);
+      assertExpectedDates(slot.ex, name);
       if (slot.ex.kind === 'order') {
         if (res.reRequested) {
           logOrder(`#${slot.ex.id} collect: Shopee had not listed the first request; asked again`);
