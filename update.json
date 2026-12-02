@@ -1,6 +1,7 @@
 {
-  "version": "1.35.1",
+  "version": "1.36.0",
   "notes": [
+    "TikTok Studio: a sturdier read of your list of posts for ProfitLens (it had stopped on 4 Nov). If a read still cannot finish, ProfitLens now shows why on Make & post instead of going quiet.",
     "Downloads: the two Ads reports (Overall and GMV Max) now cover exactly the same 7 days as the Past 7 Days report, so Infinite AI no longer says \"Dates do not match\". Before, Shopee's Ads page ended a day later, and a run for a chosen day was a whole week off.",
     "Downloads: fixes the Yesterday or By Day report coming back for the wrong month (26 October instead of 26 November). Every product and Ads report's dates are now checked, and a wrong one is reported instead of being ticked done.",
     "Find creators: ProfitLens can read Shopee's KOL Marketplace and your affiliate orders (Affiliate Marketing → Conversion Report), and search creators in TikTok Affiliate Center, in a background tab when you press Find or Update. Read-only: it never invites, collaborates or sends a sample.",
