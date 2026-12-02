@@ -2193,7 +2193,9 @@ async function readTikTokStudioPosts() {
     return { ok: false, recent: true, error: `TikTok Studio was read ${Math.round((now - studioReadAt) / 60_000)} min ago` };
   }
   await chrome.storage.local.set({ studioReadAt: now });
-  return readTikTokPage('https://www.tiktok.com/tiktokstudio/content', TikTokWeb.pageReadStudioPosts, [STUDIO_POSTS_PAGES]);
+  const read = await readTikTokPage('https://www.tiktok.com/tiktokstudio/content', TikTokWeb.pageReadStudioPosts, [STUDIO_POSTS_PAGES]);
+  // ProfitLens keeps every try with the version that made it (1.36.0).
+  return Object.assign(read, { version: chrome.runtime.getManifest().version });
 }
 
 /** After a run: what TikTok Studio says is scheduled and posted, for ProfitLens. Read-only. */
@@ -2203,9 +2205,24 @@ async function syncTikTokStudioPosts() {
   const session = {};
   try {
     const read = await readTikTokStudioPosts();
-    if (!read.ok || !read.posts.length) return;
+    if (read.recent) return;
     Object.assign(session, await ensureProfitLensTab(settings.profitLensOrigin));
-    await chrome.tabs.sendMessage(session.tabId, { type: 'pushJson', endpoint: '/api/import/tiktok-studio-posts', body: { account: read.account, posts: read.posts } });
+    // A try that did not land is reported too, with why: until 1.36.0 it vanished, and
+    // Studio's list sat a month old in ProfitLens with nothing saying so.
+    const message = read.ok && read.posts.length
+      ? { type: 'pushJson', endpoint: '/api/import/tiktok-studio-posts', body: { account: read.account, posts: read.posts, version: read.version, source: 'extension' } }
+      : {
+          type: 'pushJson',
+          endpoint: '/api/tiktok-content/studio-reads',
+          body: {
+            state: read.state || (read.ok ? 'EMPTY' : 'ERROR'),
+            step: read.about && read.about.step,
+            error: read.ok ? 'TikTok Studio listed no posts' : read.error,
+            version: read.version,
+            source: 'extension'
+          }
+        };
+    await chrome.tabs.sendMessage(session.tabId, message);
   } finally {
     await closePushSession(session);
   }

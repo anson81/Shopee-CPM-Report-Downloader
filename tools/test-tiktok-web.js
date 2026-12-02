@@ -352,7 +352,7 @@ test('pageReadStudioPosts asks as the page does, reads two pages, and reports tr
     }
   };
 
-  assert.strictEqual((await W.pageReadStudioPosts(2)).state, 'WAIT');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await W.pageReadStudioPosts(2))), { state: 'WAIT', step: 'LIST_NOT_SEEN' });
   entries = ['https://www.tiktok.com/tiktok/creator/manage/item_list/v1/?aid=1&X-Bogus=abc&msToken=def'];
   const r = await W.pageReadStudioPosts(2);
   assert.strictEqual(r.state, 'READY');
@@ -365,14 +365,44 @@ test('pageReadStudioPosts asks as the page does, reads two pages, and reports tr
   assert.strictEqual(r.posts.length, 3);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(r.account)), { username: 'qfm_official', nickname: 'Queen Fashion' });
 
-  // No word on whose list it is: no list.
+  // No word on whose list it is: no list, and it says which step stopped it.
   sandbox.fetch = async () => ({ json: async () => ({}) });
-  assert.strictEqual((await W.pageReadStudioPosts(2)).state, 'WAIT');
+  sandbox.document = { querySelector: () => (captcha ? {} : null), getElementById: () => null };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await W.pageReadStudioPosts(2))), { state: 'WAIT', step: 'ACCOUNT' });
+
+  // TikTok renamed the fields: the @name is found wherever it now sits.
+  sandbox.fetch = async (address) => ({ json: async () => (address.includes('tiktokstudio') ? { data: { user: { unique_id: 'qfm_official', nickname: 'Queen Fashion' } } } : {}) });
+  sent.length = 0;
+  pagesOf.splice(0, 2, { status_code: 0, has_more: false, cursor: 50, item_list: [item('74', 102)] });
+  // A newer address for the same list.
+  entries = ['https://www.tiktok.com/tiktok/creator/manage/item_list/v2/?aid=1'];
+  const renamed = await W.pageReadStudioPosts(2);
+  assert.strictEqual(renamed.state, 'READY');
+  assert.strictEqual(renamed.account.username, 'qfm_official');
+  assert.ok(sent[0].url.includes('/item_list/v2/'));
+
+  // The start-up data, when Studio's own answer gives no @name.
+  sandbox.fetch = async () => ({ json: async () => ({}) });
+  sandbox.document = {
+    querySelector: () => null,
+    getElementById: (id) => (id === '__UNIVERSAL_DATA_FOR_REHYDRATION__' ? { textContent: JSON.stringify({ __DEFAULT_SCOPE__: { 'webapp.app-context': { user: { uniqueId: 'mylora.fashion', nickName: 'Mylora' } } } }) } : null),
+  };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await W.pageStudioAccount())), { state: 'READY', username: 'mylora.fashion', nickname: 'Mylora' });
+  sandbox.document = { querySelector: () => (captcha ? {} : null), getElementById: () => null };
   sandbox.fetch = async () => ({ json: async () => ({ userBaseInfo: { UserProfile: { UserBase: { UniqId: 'qfm_official', NickName: 'Queen Fashion' } } } }) });
 
+  // Refused bare: asked again as the page addressed it, signature and all.
+  entries = ['https://www.tiktok.com/tiktok/creator/manage/item_list/v1/?aid=1&X-Bogus=abc'];
   sent.length = 0;
-  pagesOf[0] = { status_code: 10000 };
-  assert.strictEqual((await W.pageReadStudioPosts(2)).state, 'LIMITED');
+  pagesOf.splice(0, pagesOf.length, { status_code: 10000, status_msg: 'invalid sign' }, { status_code: 0, has_more: false, item_list: [item('75', 102)] });
+  const signed = await W.pageReadStudioPosts(2);
+  assert.strictEqual(signed.state, 'READY');
+  assert.ok(!sent[0].url.includes('X-Bogus') && sent[1].url.includes('X-Bogus=abc'));
+  assert.strictEqual(signed.posts[0].id, '75');
+
+  sent.length = 0;
+  pagesOf.splice(0, pagesOf.length, { status_code: 10000, status_msg: 'invalid sign' }, { status_code: 10000, status_msg: 'invalid sign' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await W.pageReadStudioPosts(2))), { state: 'LIMITED', step: 'LIST_REFUSED', code: 10000, message: 'invalid sign' });
   captcha = true;
   assert.strictEqual((await W.pageReadStudioPosts(2)).state, 'VERIFY');
   captcha = false;
