@@ -13,6 +13,11 @@ const sandbox = {};
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'lib', 'tiktok-web.js'), 'utf8'), sandbox);
 const W = sandbox.SRD_TikTokWeb;
+// Chrome injects a page* function as its own text alone (chrome.scripting func), with nothing
+// from the module around it. Tests run that copy, so a helper from outside fails here as it
+// does in the tab ("not defined"): the Studio reader died that way after 4 Nov 2026.
+const alone = (fn) => vm.runInContext(`(${fn.toString()})`, sandbox);
+const readStudio = alone(W.pageReadStudioPosts);
 
 test('usernameOf takes @name, name or a profile link, and refuses anything else', () => {
   assert.strictEqual(W.usernameOf('@ecahzaaim88'), 'ecahzaaim88');
@@ -352,9 +357,9 @@ test('pageReadStudioPosts asks as the page does, reads two pages, and reports tr
     }
   };
 
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(await W.pageReadStudioPosts(2))), { state: 'WAIT', step: 'LIST_NOT_SEEN' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await readStudio(2))), { state: 'WAIT', step: 'LIST_NOT_SEEN' });
   entries = ['https://www.tiktok.com/tiktok/creator/manage/item_list/v1/?aid=1&X-Bogus=abc&msToken=def'];
-  const r = await W.pageReadStudioPosts(2);
+  const r = await readStudio(2);
   assert.strictEqual(r.state, 'READY');
   assert.strictEqual(sent.length, 2);
   assert.strictEqual(sent[0].method, 'POST');
@@ -368,7 +373,7 @@ test('pageReadStudioPosts asks as the page does, reads two pages, and reports tr
   // No word on whose list it is: no list, and it says which step stopped it.
   sandbox.fetch = async () => ({ json: async () => ({}) });
   sandbox.document = { querySelector: () => (captcha ? {} : null), getElementById: () => null };
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(await W.pageReadStudioPosts(2))), { state: 'WAIT', step: 'ACCOUNT' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await readStudio(2))), { state: 'WAIT', step: 'ACCOUNT' });
 
   // TikTok renamed the fields: the @name is found wherever it now sits.
   sandbox.fetch = async (address) => ({ json: async () => (address.includes('tiktokstudio') ? { data: { user: { unique_id: 'qfm_official', nickname: 'Queen Fashion' } } } : {}) });
@@ -376,7 +381,7 @@ test('pageReadStudioPosts asks as the page does, reads two pages, and reports tr
   pagesOf.splice(0, 2, { status_code: 0, has_more: false, cursor: 50, item_list: [item('74', 102)] });
   // A newer address for the same list.
   entries = ['https://www.tiktok.com/tiktok/creator/manage/item_list/v2/?aid=1'];
-  const renamed = await W.pageReadStudioPosts(2);
+  const renamed = await readStudio(2);
   assert.strictEqual(renamed.state, 'READY');
   assert.strictEqual(renamed.account.username, 'qfm_official');
   assert.ok(sent[0].url.includes('/item_list/v2/'));
@@ -387,7 +392,7 @@ test('pageReadStudioPosts asks as the page does, reads two pages, and reports tr
     querySelector: () => null,
     getElementById: (id) => (id === '__UNIVERSAL_DATA_FOR_REHYDRATION__' ? { textContent: JSON.stringify({ __DEFAULT_SCOPE__: { 'webapp.app-context': { user: { uniqueId: 'mylora.fashion', nickName: 'Mylora' } } } }) } : null),
   };
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(await W.pageStudioAccount())), { state: 'READY', username: 'mylora.fashion', nickname: 'Mylora' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await readStudio(0))), { state: 'READY', username: 'mylora.fashion', nickname: 'Mylora' });
   sandbox.document = { querySelector: () => (captcha ? {} : null), getElementById: () => null };
   sandbox.fetch = async () => ({ json: async () => ({ userBaseInfo: { UserProfile: { UserBase: { UniqId: 'qfm_official', NickName: 'Queen Fashion' } } } }) });
 
@@ -395,22 +400,34 @@ test('pageReadStudioPosts asks as the page does, reads two pages, and reports tr
   entries = ['https://www.tiktok.com/tiktok/creator/manage/item_list/v1/?aid=1&X-Bogus=abc'];
   sent.length = 0;
   pagesOf.splice(0, pagesOf.length, { status_code: 10000, status_msg: 'invalid sign' }, { status_code: 0, has_more: false, item_list: [item('75', 102)] });
-  const signed = await W.pageReadStudioPosts(2);
+  const signed = await readStudio(2);
   assert.strictEqual(signed.state, 'READY');
   assert.ok(!sent[0].url.includes('X-Bogus') && sent[1].url.includes('X-Bogus=abc'));
   assert.strictEqual(signed.posts[0].id, '75');
 
   sent.length = 0;
   pagesOf.splice(0, pagesOf.length, { status_code: 10000, status_msg: 'invalid sign' }, { status_code: 10000, status_msg: 'invalid sign' });
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(await W.pageReadStudioPosts(2))), { state: 'LIMITED', step: 'LIST_REFUSED', code: 10000, message: 'invalid sign' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await readStudio(2))), { state: 'LIMITED', step: 'LIST_REFUSED', code: 10000, message: 'invalid sign' });
   captcha = true;
-  assert.strictEqual((await W.pageReadStudioPosts(2)).state, 'VERIFY');
+  assert.strictEqual((await readStudio(2)).state, 'VERIFY');
   captcha = false;
   sandbox.location = { pathname: '/login' };
-  assert.strictEqual((await W.pageReadStudioPosts(2)).state, 'NOT_SIGNED_IN');
+  assert.strictEqual((await readStudio(2)).state, 'NOT_SIGNED_IN');
 });
 
 test('problemOf explains each state that stops a read, and nothing for READY', () => {
   for (const s of ['VERIFY', 'LIMITED', 'WAIT', 'NOT_FOUND', 'NO_ADDRESS', 'NO_FILE', 'TOO_LARGE', 'NO_AFFILIATE']) assert.ok(W.problemOf(s));
   assert.strictEqual(W.problemOf('READY'), null);
+});
+
+test('every page* function uses nothing from the module around it, since Chrome injects its text alone', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'tiktok-web.js'), 'utf8');
+  const outer = [...source.matchAll(/^ {2}(?:async )?function (\w+)|^ {2}const (\w+)/gm)].map((m) => m[1] || m[2]);
+  const pageFns = Object.keys(W).filter((k) => k.startsWith('page'));
+  assert.ok(pageFns.length >= 10);
+  for (const name of pageFns) {
+    const text = W[name].toString();
+    const used = outer.filter((o) => o !== name && new RegExp(`\\b${o}\\b`).test(text));
+    assert.deepStrictEqual(used, [], `${name} uses ${used.join(', ')} from outside itself; inside the TikTok tab that is "not defined"`);
+  }
 });

@@ -2120,7 +2120,7 @@ async function sendToTikTokStudio({ base64, filename, caption, productId, at, ai
     await awaitTabLoad(tab.id);
     // Nothing goes in under the wrong account: TikTok cannot be told which to use from here.
     if (account) {
-      const who = await fillStudioStep(tab.id, TikTokWeb.pageStudioAccount, [], true);
+      const who = await fillStudioStep(tab.id, TikTokWeb.pageReadStudioPosts, [0], true);
       if (who && who.username && who.username.toLowerCase() !== String(account).toLowerCase()) {
         await chrome.tabs.remove(tab.id).catch(() => {});
         return { ok: false, state: 'WRONG_ACCOUNT', signedIn: who.username, error: `This Chrome is signed in to TikTok as @${who.username}, not @${account}. Choose @${who.username}, or open ProfitLens in the Chrome profile for @${account}.` };

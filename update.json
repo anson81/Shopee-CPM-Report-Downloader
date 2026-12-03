@@ -1,6 +1,7 @@
 {
-  "version": "1.36.0",
+  "version": "1.36.1",
   "notes": [
+    "TikTok Studio: fixes the read of your list of posts for ProfitLens, which had failed on every try since 4 Nov with \"TikTok did not finish loading the page\". Send to TikTok's check of which account this Chrome is signed in to works again too.",
     "TikTok Studio: a sturdier read of your list of posts for ProfitLens (it had stopped on 4 Nov). If a read still cannot finish, ProfitLens now shows why on Make & post instead of going quiet.",
     "Downloads: the two Ads reports (Overall and GMV Max) now cover exactly the same 7 days as the Past 7 Days report, so Infinite AI no longer says \"Dates do not match\". Before, Shopee's Ads page ended a day later, and a run for a chosen day was a whole week off.",
     "Downloads: fixes the Yesterday or By Day report coming back for the wrong month (26 October instead of 26 November). Every product and Ads report's dates are now checked, and a wrong one is reported instead of being ticked done.",
