@@ -557,12 +557,7 @@
     const cell = await waitFor(
       () => {
         const cells = $$('.eds-date-table__cell', datePanel).filter(isVisible);
-        // Leading/trailing cells belong to the neighbouring months.
-        const inMonth = cells.filter(
-          (c) => !/prev|next|other|outside|disabled/i.test(c.className)
-        );
-        const pool = inMonth.length ? inMonth : cells;
-        return pool.find((c) => (c.textContent || '').trim() === target) || null;
+        return cells[dayCellIndex(cells.map((c) => c.textContent), target)] || null;
       },
       { timeout: 5000 }
     );
@@ -571,6 +566,27 @@
     fullClick(cell);
     await wait(1000);
     return true;
+  }
+
+  /**
+   * Which cell of a month grid is day `target` of THAT month, or -1.
+   *
+   * The grid pads its first row with the previous month's last days and its
+   * last row with the next month's first days. Their class names never said
+   * so in a way the old filter caught: November 2026's grid opens on 26–31
+   * October, and the first "26", "28" or "30" clicked was October's — runs on
+   * 27 Nov, 30 Nov and 2 Dec 2026 saved 26, 28 and 30 October. The month's own
+   * days are the unbroken run 1, 2, 3 … that starts at the first "1".
+   */
+  function dayCellIndex(texts, target) {
+    const t = String(target).trim();
+    const days = texts.map((x) => String(x == null ? '' : x).trim());
+    const first = days.indexOf('1');
+    if (first === -1) return days.indexOf(t);
+    let last = first;
+    while (last + 1 < days.length && Number(days[last + 1]) === Number(days[last]) + 1) last++;
+    for (let i = first; i <= last; i++) if (days[i] === t) return i;
+    return -1;
   }
 
   /**

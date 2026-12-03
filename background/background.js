@@ -108,6 +108,8 @@ const state = {
   results: {},
   // The campaign calendar step after the reports: { status, text } or null.
   campaigns: null,
+  // The Last Past 7 Days copy this run made, or why not. See copyLastPast7().
+  lastPast7: null,
   // Step-by-step trace of the Orders exports, written into the run folder as
   // orders-log.txt. The popup can only show one line per report, and a run
   // that ends with a blank row leaves nothing at all to go on — a service
@@ -436,6 +438,19 @@ function past7Span(now, base, pinned) {
   if (!pinned) return { from: addDays(now, -7), to: addDays(now, -1) };
   const monday = addDays(mondayOf(base), -7);
   return { from: monday, to: addDays(monday, 6) };
+}
+
+/**
+ * "Last Past 7 Days": the 7 days right before Past 7 Days — today−14 … today−8.
+ *
+ * Infinite AI (Store Performance) asks for it next to Past 7 Days (Anson,
+ * 3 Dec 2026). Shopee has no custom range and By Week only offers Mon–Sun
+ * weeks, so it is not an export: it is the Past 7 Days file of the run seven
+ * days ago, which has exactly this name. By Week (#5) is left as it is.
+ */
+function lastPast7Span(now) {
+  const p7 = past7Span(now, now, null);
+  return { from: addDays(p7.from, -7), to: addDays(p7.to, -7) };
 }
 
 function exportDates(now, realtimeDate) {
@@ -1137,6 +1152,9 @@ async function recordHistory(selected) {
     covers: state.realtimeDate || null, // set when Real Time was pinned
     error: state.error || '',
     campaigns: (state.campaigns && state.campaigns.text) || '',
+    lastPast7: !state.lastPast7 ? ''
+      : state.lastPast7.ok ? `copied ${state.lastPast7.filename} from ${state.lastPast7.from}`
+      : `not copied: ${state.lastPast7.error}`,
     tiktokCampaigns: (state.tiktokCampaigns && state.tiktokCampaigns.text) || '',
     tiktokVideos: (state.tiktokVideos && state.tiktokVideos.text) || '',
     reports: selected.map((ex) => {
@@ -1647,6 +1665,46 @@ async function ensureProfitLensTab(origin) {
   }
   await waitForProfitLensScript(tab.id);
   return { tabId: tab.id, opened: true };
+}
+
+/** Folder name, inside the run folder, of the Last Past 7 Days copy. */
+const LAST_PAST7_FOLDER = 'Last Past 7 Days';
+
+/**
+ * Puts a copy of the Past 7 Days file from the run seven days ago into this
+ * run's folder, under "Last Past 7 Days/", with Shopee's own filename — for
+ * Infinite AI, which wants both weeks. A copy, never pushed to ProfitLens
+ * (which has it already), and only on an ordinary run that did Past 7 Days.
+ * Says why when there is none: no run kept that file seven days ago.
+ */
+async function copyLastPast7(selected, startedAt) {
+  state.lastPast7 = null;
+  if (state.realtimeDate) return;
+  const p7 = state.results[4];
+  if (!selected.some((ex) => ex.id === 4) || !p7 || p7.status !== 'done') return;
+  const segments = folderSegments();
+  if (!segments) return;
+  const filename = performanceFilename(lastPast7Span(startedAt));
+  await ensureOffscreen();
+  const found = await chrome.runtime.sendMessage({ target: 'offscreen-writer', op: 'find', segments: [ROOT_FOLDER], filename });
+  if (!found || !found.ok) {
+    state.lastPast7 = {
+      ok: false,
+      filename,
+      error: found && found.reason === 'missing'
+        ? `no earlier run kept ${filename} (the Past 7 Days of 7 days ago)`
+        : FOLDER_TROUBLE[(found && found.reason) || 'error'] || (found && found.error) || 'could not look'
+    };
+    return;
+  }
+  const file = await readSavedFile([ROOT_FOLDER, found.folder], filename);
+  const reply = await chrome.runtime.sendMessage({
+    target: 'offscreen-writer', segments: [...segments, LAST_PAST7_FOLDER], filename, base64: file.base64
+  });
+  state.lastPast7 = reply && reply.ok
+    ? { ok: true, filename, from: found.folder, path: reply.path }
+    : { ok: false, filename, error: FOLDER_TROUBLE[(reply && reply.reason) || 'error'] || 'could not write the copy' };
+  persist();
 }
 
 /** Reads a saved report back off disk, as base64. */
@@ -2475,6 +2533,11 @@ async function runExports(ids, mode) {
       /* a push must never sink a run whose files are already saved */
     }
     try {
+      await copyLastPast7(selected, startedAt);
+    } catch (e) {
+      state.lastPast7 = { ok: false, error: (e && e.message) || String(e) };
+    }
+    try {
       await syncCampaigns();
     } catch (_) {
       /* nor must the campaign calendar */
@@ -2814,7 +2877,8 @@ async function handle(msg, sender) {
           notes: [
             'ProfitLens origin: ' + push.profitLensOrigin,
             'Push to ProfitLens: ' + (push.pushToProfitLens ? 'on' : 'off'),
-            'Campaign calendar, last run: ' + (((stored.history || [])[0] || {}).campaigns || '(not sent yet)')
+            'Campaign calendar, last run: ' + (((stored.history || [])[0] || {}).campaigns || '(not sent yet)'),
+            'Last Past 7 Days, last run: ' + (((stored.history || [])[0] || {}).lastPast7 || '(none)')
           ]
         })
       };

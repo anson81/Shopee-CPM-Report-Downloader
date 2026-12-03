@@ -206,12 +206,47 @@ async function read({ segments, filename }) {
   }
 }
 
+/**
+ * Which folder directly under `segments` holds a file of this exact name —
+ * the newest by folder name when several do. Looks only; creates nothing.
+ * Used for the Last Past 7 Days copy: the file of the run seven days ago.
+ */
+async function find({ segments, filename }) {
+  const root = await idbGet(OUTPUT_KEY);
+  if (!root) return { ok: false, reason: 'no-folder' };
+  const granted = await root.queryPermission({ mode: 'readwrite' });
+  if (granted !== 'granted') return { ok: false, reason: 'permission' };
+  const want = self.SRD_safeFileName(filename);
+  let dir = root;
+  try {
+    for (const part of (segments || []).filter(Boolean)) dir = await dir.getDirectoryHandle(part);
+  } catch (err) {
+    if (err && err.name === 'NotFoundError') return { ok: false, reason: 'missing' };
+    throw err;
+  }
+  const hits = [];
+  for await (const [name, handle] of dir.entries()) {
+    if (handle.kind !== 'directory') continue;
+    try {
+      const file = await (await handle.getFileHandle(want)).getFile();
+      if (file.size) hits.push(name);
+    } catch (err) {
+      if (!err || err.name !== 'NotFoundError') throw err;
+    }
+  }
+  if (!hits.length) return { ok: false, reason: 'missing' };
+  // Run folders are "DDMMYYYY-Day-HHMM": newest by the date written backwards, then time.
+  const key = (n) => { const m = /^(\d{2})(\d{2})(\d{4})-[A-Za-z]+-(\d{4})/.exec(n); return m ? `${m[3]}${m[2]}${m[1]}${m[4]}` : n; };
+  hits.sort((a, b) => key(a).localeCompare(key(b)));
+  return { ok: true, folder: hits[hits.length - 1] };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // Returning undefined is what tells Chrome we are not answering. Returning
   // true and never calling back would hang the sender for ever.
   if (!msg || msg.target !== 'offscreen-writer') return undefined;
 
-  (msg.op === 'read' ? read(msg) : write(msg))
+  (msg.op === 'read' ? read(msg) : msg.op === 'find' ? find(msg) : write(msg))
     .then(sendResponse)
     .catch((err) =>
       sendResponse({ ok: false, reason: 'error', error: (err && err.message) || String(err) })

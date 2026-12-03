@@ -288,3 +288,14 @@ test('expectedFileCheck names the Product Performance file and the Ads dates', (
   assert.equal(D.expectedFileCheck(8, 'bi', now, ''), null); // Past 30 Days: Shopee's own range
   assert.equal(D.expectedFileCheck(9, 'order', now, ''), null);
 });
+
+test('Last Past 7 Days is the 7 days right before Past 7 Days (Infinite AI, 3 Dec 2026)', () => {
+  // On 26 Nov: Past 7 Days is 19–25 Nov, Last Past 7 Days 12–18 Nov.
+  const span = D.lastPast7Span(on(2026, 11, 26));
+  assert.strictEqual(D.performanceFilename(span), 'parentskudetail.20261112_20261118.xlsx');
+  // ...which is the name of the Past 7 Days file the run seven days earlier saved.
+  const earlier = D.exportDates(on(2026, 11, 19), '')[4];
+  assert.strictEqual(D.performanceFilename(earlier), D.performanceFilename(span));
+  // And By Week (#5) is still the Mon–Sun week before Past 7 Days.
+  assert.strictEqual(D.performanceFilename(D.exportDates(on(2026, 11, 26), '')[5]), 'parentskudetail.20261109_20261115.xlsx');
+});
