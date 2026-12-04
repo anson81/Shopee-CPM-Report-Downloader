@@ -1,6 +1,7 @@
 {
-  "version": "1.36.2",
+  "version": "1.36.3",
   "notes": [
+    "Infinite AI's Last Past 7 Day file is now made on every run, even when you skipped a day a week ago: it is added up from Shopee's 7 single days and saved beside the other reports. Sales, orders, units and clicks are exact; visitor and buyer counts come out a little high (a person seen on two days counts twice), and the repeat-order columns are blank.",
     "By Day and By Week now pick the right month: on dates near the start of a month (26, 28, 30 Nov) the calendar clicked last month's day instead.",
     "After a normal run, the Past 7 Days file from the run a week earlier is copied into a 'Last Past 7 Days' folder in the run folder, for Infinite AI. It is not sent to ProfitLens.",
     "TikTok Studio: fixes the read of your list of posts for ProfitLens, which had failed on every try since 4 Nov with \"TikTok did not finish loading the page\". Send to TikTok's check of which account this Chrome is signed in to works again too.",
@@ -53,12 +54,14 @@
     "lib/campaigns.js",
     "lib/creators.js",
     "lib/diagnostics.js",
+    "lib/last-past7.js",
     "lib/nominations.js",
     "lib/safe-name.js",
     "lib/tiktok-campaigns.js",
     "lib/tiktok-videos.js",
     "lib/tiktok-web.js",
     "lib/vouchers.js",
+    "lib/xlsx-lite.js",
     "manifest.json",
     "offscreen/offscreen.html",
     "offscreen/offscreen.js",
