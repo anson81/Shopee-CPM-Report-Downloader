@@ -211,7 +211,7 @@ async function read({ segments, filename }) {
  * the newest by folder name when several do. Looks only; creates nothing.
  * Used for the Last Past 7 Days copy: the file of the run seven days ago.
  */
-async function find({ segments, filename }) {
+async function find({ segments, filename, folderPrefix }) {
   const root = await idbGet(OUTPUT_KEY);
   if (!root) return { ok: false, reason: 'no-folder' };
   const granted = await root.queryPermission({ mode: 'readwrite' });
@@ -227,6 +227,9 @@ async function find({ segments, filename }) {
   const hits = [];
   for await (const [name, handle] of dir.entries()) {
     if (handle.kind !== 'directory') continue;
+    // Only runs from one day, when asked: a later run's copy of the same name
+    // may be one this extension put together, not Shopee's own file.
+    if (folderPrefix && !name.startsWith(folderPrefix)) continue;
     try {
       const file = await (await handle.getFileHandle(want)).getFile();
       if (file.size) hits.push(name);
