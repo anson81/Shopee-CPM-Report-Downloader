@@ -12,7 +12,7 @@
 
 // lib/diagnostics.js builds the report the Options page copies. It is a plain
 // script attaching to self, not a module, because this worker is not one.
-importScripts('../lib/diagnostics.js', '../lib/campaigns.js', '../lib/vouchers.js', '../lib/nominations.js', '../lib/tiktok-campaigns.js', '../lib/tiktok-videos.js', '../lib/tiktok-web.js');
+importScripts('../lib/diagnostics.js', '../lib/xlsx-lite.js', '../lib/last-past7.js', '../lib/campaigns.js', '../lib/vouchers.js', '../lib/nominations.js', '../lib/tiktok-campaigns.js', '../lib/tiktok-videos.js', '../lib/tiktok-web.js');
 const Diagnostics = self.SRD_Diagnostics;
 const Campaigns = self.SRD_Campaigns;
 const TikTokWeb = self.SRD_TikTokWeb;
@@ -1152,9 +1152,7 @@ async function recordHistory(selected) {
     covers: state.realtimeDate || null, // set when Real Time was pinned
     error: state.error || '',
     campaigns: (state.campaigns && state.campaigns.text) || '',
-    lastPast7: !state.lastPast7 ? ''
-      : state.lastPast7.ok ? `copied ${state.lastPast7.filename} from ${state.lastPast7.from}`
-      : `not copied: ${state.lastPast7.error}`,
+    lastPast7: lastPast7Text(state.lastPast7),
     tiktokCampaigns: (state.tiktokCampaigns && state.tiktokCampaigns.text) || '',
     tiktokVideos: (state.tiktokVideos && state.tiktokVideos.text) || '',
     reports: selected.map((ex) => {
@@ -1667,16 +1665,26 @@ async function ensureProfitLensTab(origin) {
   return { tabId: tab.id, opened: true };
 }
 
-/** Folder name, inside the run folder, of the Last Past 7 Days copy. */
-const LAST_PAST7_FOLDER = 'Last Past 7 Days';
-
 /**
- * Puts a copy of the Past 7 Days file from the run seven days ago into this
- * run's folder, under "Last Past 7 Days/", with Shopee's own filename — for
- * Infinite AI, which wants both weeks. A copy, never pushed to ProfitLens
- * (which has it already), and only on an ordinary run that did Past 7 Days.
- * Says why when there is none: no run kept that file seven days ago.
+ * "Last Past 7 Days" for Infinite AI: the 7 days right before Past 7 Days,
+ * saved beside the other reports in this run's folder under Shopee's own name
+ * (parentskudetail.<from>_<to>.xlsx), so Infinite AI's "drop all your files"
+ * sorts it into its Last Past 7 Day box. Never pushed to ProfitLens, which
+ * has every day already. Only on an ordinary run that did Past 7 Days.
+ *
+ * Two ways, best first:
+ *   1. copy: the run seven days ago saved Shopee's own Past 7 Days under
+ *      exactly this name. Taken only from a run folder of that day — a later
+ *      folder's file of the same name may be one built here (way 2).
+ *   2. built: no such run (a missed day — or 4 Dec 2026, when Infinite AI
+ *      fell back to By Week and warned "Dates do not match"). Shopee will not
+ *      export an arbitrary 7 days, so its seven single days are exported and
+ *      added up; see lib/last-past7.js for what that gets exactly right and
+ *      what comes out a little high.
+ * Says why when neither worked.
  */
+const LAST_PAST7_DAY_POLLS = 40;
+
 async function copyLastPast7(selected, startedAt) {
   state.lastPast7 = null;
   if (state.realtimeDate) return;
@@ -1684,27 +1692,168 @@ async function copyLastPast7(selected, startedAt) {
   if (!selected.some((ex) => ex.id === 4) || !p7 || p7.status !== 'done') return;
   const segments = folderSegments();
   if (!segments) return;
-  const filename = performanceFilename(lastPast7Span(startedAt));
+  const span = lastPast7Span(startedAt);
+  const filename = performanceFilename(span);
   await ensureOffscreen();
-  const found = await chrome.runtime.sendMessage({ target: 'offscreen-writer', op: 'find', segments: [ROOT_FOLDER], filename });
-  if (!found || !found.ok) {
-    state.lastPast7 = {
-      ok: false,
-      filename,
-      error: found && found.reason === 'missing'
-        ? `no earlier run kept ${filename} (the Past 7 Days of 7 days ago)`
-        : FOLDER_TROUBLE[(found && found.reason) || 'error'] || (found && found.error) || 'could not look'
-    };
+  const found = await chrome.runtime.sendMessage({
+    target: 'offscreen-writer', op: 'find', segments: [ROOT_FOLDER], filename,
+    folderPrefix: `${dateFolder(addDays(startedAt, -7))}-`
+  });
+  if (found && !found.ok && found.reason !== 'missing') {
+    state.lastPast7 = { ok: false, filename, error: FOLDER_TROUBLE[found.reason] || found.error || 'could not look' };
+    persist();
     return;
   }
-  const file = await readSavedFile([ROOT_FOLDER, found.folder], filename);
-  const reply = await chrome.runtime.sendMessage({
-    target: 'offscreen-writer', segments: [...segments, LAST_PAST7_FOLDER], filename, base64: file.base64
-  });
+
+  let base64;
+  let how;
+  if (found && found.ok) {
+    base64 = (await readSavedFile([ROOT_FOLDER, found.folder], filename)).base64;
+    how = { built: false, from: found.folder };
+  } else {
+    try {
+      state.lastPast7 = { ok: false, running: true, filename, error: 'building it from 7 single days…' };
+      persist();
+      base64 = await buildLastPast7(span, segments, p7.filename);
+      how = { built: true, from: 'Shopee, 7 single days' };
+    } catch (e) {
+      state.lastPast7 = { ok: false, filename, error: `could not build it from single days: ${(e && e.message) || e}` };
+      persist();
+      return;
+    }
+  }
+  const reply = await chrome.runtime.sendMessage({ target: 'offscreen-writer', segments, filename, base64 });
   state.lastPast7 = reply && reply.ok
-    ? { ok: true, filename, from: found.folder, path: reply.path }
-    : { ok: false, filename, error: FOLDER_TROUBLE[(reply && reply.reason) || 'error'] || 'could not write the copy' };
+    ? { ok: true, filename, ...how, path: reply.path }
+    : { ok: false, filename, error: FOLDER_TROUBLE[(reply && reply.reason) || 'error'] || 'could not write it' };
   persist();
+}
+
+/** What the history and diagnostics say about this run's Last Past 7 Days. */
+function lastPast7Text(r) {
+  if (!r) return '';
+  if (!r.ok) return `not made: ${r.error}`;
+  if (!r.built) return `copied ${r.filename} from ${r.from}`;
+  return `built ${r.filename} from 7 single days (exact sales, orders, units, clicks; ` +
+    'visitor and buyer counts a little high; no repeat-order figures)';
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+function base64ToBytes(base64) {
+  const binary = atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+/** Exports the span's seven days and adds them up, in the shape of this run's Past 7 Days file. */
+async function buildLastPast7(span, segments, past7Filename) {
+  if (!past7Filename) throw new Error("this run's Past 7 Days file has no name");
+  const days = [];
+  for (let d = span.from; d <= span.to; d = addDays(d, 1)) days.push(d);
+  const asked = days.map((d) => {
+    const startTs = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 1000 - 8 * 3600; // Malaysia, GMT+8
+    return { startTs, endTs: startTs + 86400, name: performanceFilename({ from: d, to: d }) };
+  });
+  const files = await exportShopeeDays(asked);
+  const X = self.SRD_Xlsx;
+  const template = await X.readWorkbook(base64ToBytes((await readSavedFile(segments, past7Filename)).base64));
+  const dayBooks = [];
+  for (const f of files) dayBooks.push((await X.readWorkbook(base64ToBytes(f.base64))).sheets);
+  const rows = self.SRD_LastPast7.buildWeek(template.sheets, dayBooks);
+  return bytesToBase64(await X.writeWorkbook(template, rows));
+}
+
+/** Runs pageExportDays in a background Business Insights tab. */
+async function exportShopeeDays(asked) {
+  let tabId = null;
+  try {
+    const tab = await chrome.tabs.create({ url: BI_URL, active: false });
+    tabId = tab.id;
+    trackTab(tabId);
+    await awaitTabLoad(tabId);
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId }, world: 'MAIN', func: pageExportDays, args: [asked, LAST_PAST7_DAY_POLLS]
+    });
+    const res = frame && frame.result;
+    if (!res) throw new Error('Seller Centre did not answer');
+    if (!res.ok) throw new Error(res.error);
+    return res.files;
+  } finally {
+    if (tabId != null) {
+      try {
+        await chrome.tabs.remove(tabId);
+      } catch (_) {
+        /* already gone */
+      }
+    }
+  }
+}
+
+/**
+ * INJECTED into a Seller Centre page (MAIN world), so it must use nothing
+ * from outside itself. Asks Business Insights' own export endpoint — the one
+ * its "Export Data" button calls — for one day at a time, waits for each
+ * report, and downloads it. Read-only: it changes nothing in the shop.
+ *
+ * Shopee's report status: 1 being made, 2 ready, 3 ready and already
+ * downloaded once, 4 failed.
+ */
+async function pageExportDays(asked, polls) {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const m = /(?:^|;\s*)SPC_CDS=([^;]+)/.exec(document.cookie);
+  const cds = m ? `SPC_CDS=${encodeURIComponent(m[1])}&` : '';
+  const getJson = async (url) => {
+    const res = await fetch(url, { credentials: 'include' });
+    if (res.status === 401 || res.status === 403) throw new Error('not signed in to Seller Centre');
+    if (!res.ok) throw new Error(`Seller Centre answered ${res.status}`);
+    return res.json();
+  };
+  const toBase64 = (bytes) => {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  };
+  try {
+    const files = [];
+    for (const day of asked) {
+      const made = await getJson(
+        `/api/mydata/v3/product/performance/export/?start_ts=${day.startTs}&end_ts=${day.endTs}` +
+          `&period=day&sort_by=&acc=false&${cds}SPC_CDS_VER=2`
+      );
+      const data = made && made.data;
+      if (!made || made.code !== 0 || !data || !data.report_id) {
+        throw new Error(`Shopee would not export ${day.name}: ${(made && (made.user_message || made.message)) || 'no answer'}`);
+      }
+      if (data.report_file_name !== day.name) {
+        throw new Error(`Shopee offered ${data.report_file_name} when ${day.name} was asked for`);
+      }
+      let status = data.status;
+      for (let i = 0; i < polls && status !== 2 && status !== 3; i++) {
+        if (status === 4) break;
+        await wait(1500);
+        const got = await getJson(`/api/v3/settings/get_report/?${cds}SPC_CDS_VER=2&report_id=${data.report_id}`);
+        status = got && got.data && got.data.status;
+      }
+      if (status !== 2 && status !== 3) {
+        throw new Error(status === 4 ? `Shopee failed to make ${day.name}` : `${day.name} was still not ready after a minute`);
+      }
+      const res = await fetch(`/api/v3/settings/download_report/?${cds}SPC_CDS_VER=2&report_id=${data.report_id}`, { credentials: 'include' });
+      if (!res.ok) throw new Error(`downloading ${day.name} failed (${res.status})`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      // An xlsx is a zip: "PK". Anything else is an error page.
+      if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error(`${day.name} did not come back as a spreadsheet`);
+      files.push({ name: day.name, base64: toBase64(bytes) });
+    }
+    return { ok: true, files };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || String(e) };
+  }
 }
 
 /** Reads a saved report back off disk, as base64. */
