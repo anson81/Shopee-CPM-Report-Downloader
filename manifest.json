@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Shopee Report Downloader",
-  "version": "1.36.3",
+  "version": "1.37.0",
   "description": "Download all 7 Shopee Seller Center reports with one click",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",
+    "alarms",
     "clipboardWrite",
     "downloads",
     "offscreen",

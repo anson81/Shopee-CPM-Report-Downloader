@@ -376,6 +376,20 @@ async function refresh() {
   const res = await send({ type: 'getState' });
   if (!res || !res.ok) return;
   render(res.state, res.lastRun);
+  renderMorning();
+}
+
+/** The last morning refresh, so a skipped one is seen the next time the popup opens. */
+async function renderMorning() {
+  const box = document.getElementById('morning');
+  if (!box) return;
+  const res = await send({ type: 'getMorning' });
+  if (!res || !res.ok) return;
+  const line = res.on ? Morning.morningLine(res.last, formatWhen) : Morning.MORNING_REASONS.off;
+  const next = res.on && res.next ? ` Next: ${formatWhen(res.next)}.` : '';
+  box.textContent = line ? line + (res.last && !res.last.ok ? '' : next) : res.on ? `Morning refresh is on.${next}` : '';
+  box.classList.toggle('warn', !!(res.on && res.last && !res.last.ok));
+  box.hidden = !box.textContent;
 }
 
 async function start(ids) {
@@ -474,7 +488,7 @@ el.cancel.addEventListener('click', async () => {
 // stays live whether it was open the whole time or just reopened.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (changes.runState || changes.lastRun) refresh();
+  if (changes.runState || changes.lastRun || changes.morningLast) refresh();
   // A run just ended, so there is a new entry to show.
   if (changes.history) loadHistory();
 });

@@ -1,6 +1,7 @@
 {
-  "version": "1.36.3",
+  "version": "1.37.0",
   "notes": [
+    "Morning refresh: every day at 10:00 (Malaysia time) the extension downloads Past 7 Days, By Week, Past 30 Days and By Month by itself and sends them to ProfitLens, so Product Health is fresh without a click. Chrome must be open and logged in to Shopee Seller Centre and ProfitLens; if Chrome was closed at 10:00 it runs when Chrome next opens. The popup shows the last morning result, and Settings has an on/off switch.",
     "Infinite AI's Last Past 7 Day file is now made on every run, even when you skipped a day a week ago: it is added up from Shopee's 7 single days and saved beside the other reports. Sales, orders, units and clicks are exact; visitor and buyer counts come out a little high (a person seen on two days counts twice), and the repeat-order columns are blank.",
     "By Day and By Week now pick the right month: on dates near the start of a month (26, 28, 30 Nov) the calendar clicked last month's day instead.",
     "After a normal run, the Past 7 Days file from the run a week earlier is copied into a 'Last Past 7 Days' folder in the run folder, for Infinite AI. It is not sent to ProfitLens.",
@@ -55,6 +56,7 @@
     "lib/creators.js",
     "lib/diagnostics.js",
     "lib/last-past7.js",
+    "lib/morning.js",
     "lib/nominations.js",
     "lib/safe-name.js",
     "lib/tiktok-campaigns.js",

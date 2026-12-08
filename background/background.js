@@ -12,7 +12,7 @@
 
 // lib/diagnostics.js builds the report the Options page copies. It is a plain
 // script attaching to self, not a module, because this worker is not one.
-importScripts('../lib/diagnostics.js', '../lib/xlsx-lite.js', '../lib/last-past7.js', '../lib/campaigns.js', '../lib/vouchers.js', '../lib/nominations.js', '../lib/tiktok-campaigns.js', '../lib/tiktok-videos.js', '../lib/tiktok-web.js');
+importScripts('../lib/morning.js', '../lib/diagnostics.js', '../lib/xlsx-lite.js', '../lib/last-past7.js', '../lib/campaigns.js', '../lib/vouchers.js', '../lib/nominations.js', '../lib/tiktok-campaigns.js', '../lib/tiktok-videos.js', '../lib/tiktok-web.js');
 const Diagnostics = self.SRD_Diagnostics;
 const Campaigns = self.SRD_Campaigns;
 const TikTokWeb = self.SRD_TikTokWeb;
@@ -3051,6 +3051,20 @@ async function handle(msg, sender) {
       chrome.runtime.openOptionsPage();
       return { ok: true };
 
+    case 'setMorningRefresh': {
+      await chrome.storage.local.set({ morningRefresh: !!msg.on });
+      await chrome.alarms.clear(Morning.MORNING_ALARM);
+      await ensureMorningAlarm();
+      const alarm = await chrome.alarms.get(Morning.MORNING_ALARM);
+      return { ok: true, on: !!msg.on, next: alarm ? alarm.scheduledTime : null };
+    }
+
+    case 'getMorning': {
+      const { morningLast } = await chrome.storage.local.get('morningLast');
+      const alarm = await chrome.alarms.get(Morning.MORNING_ALARM);
+      return { ok: true, on: await morningEnabled(), last: morningLast || null, next: alarm ? alarm.scheduledTime : null };
+    }
+
     case 'getState': {
       const stored = await chrome.storage.local.get('lastRun');
       if (!state.running) setBadge(''); // the user has seen the result
@@ -3126,6 +3140,76 @@ async function handle(msg, sender) {
   }
 }
 
+
+/* ==================================================================== *
+ * Morning refresh — see lib/morning.js
+ *
+ * One alarm a day runs the four Product Performance reports and pushes them,
+ * so ProfitLens's Product Health is never days behind for want of a click.
+ * Every attempt, run or skipped, is kept as `morningLast` for the popup.
+ * ==================================================================== */
+async function morningEnabled() {
+  const { morningRefresh } = await chrome.storage.local.get('morningRefresh');
+  return morningRefresh !== false; // on unless turned off in Settings
+}
+
+async function ensureMorningAlarm() {
+  if (!(await morningEnabled())) {
+    await chrome.alarms.clear(Morning.MORNING_ALARM);
+    return;
+  }
+  const existing = await chrome.alarms.get(Morning.MORNING_ALARM);
+  if (existing) return;
+  await chrome.alarms.create(Morning.MORNING_ALARM, {
+    when: Morning.nextMorning(Date.now()),
+    periodInMinutes: 24 * 60
+  });
+}
+
+async function recordMorning(entry) {
+  const last = Object.assign({ at: Date.now(), day: Morning.mytDay(Date.now()) }, entry);
+  await chrome.storage.local.set({ morningLast: last });
+  if (!last.ok && last.reason !== 'busy' && last.reason !== 'off') setBadge('!', '#c62828');
+  return last;
+}
+
+/** One attempt. Never throws: the alarm listener has nobody to tell. */
+async function runMorning(trigger) {
+  try {
+    if (!(await morningEnabled())) return recordMorning({ ok: false, reason: 'off', trigger });
+    if (state.running) return recordMorning({ ok: false, reason: 'busy', trigger });
+    const folder = await folderReady();
+    if (!folder.ok) return recordMorning({ ok: false, reason: 'folder', trigger, detail: folder.reason });
+    const res = await runExports(Morning.MORNING_IDS, 'furious');
+    const outcome = Morning.morningOutcome({
+      refusal: res && res.ok === false ? res : null,
+      folderOk: true,
+      runError: state.error,
+      loginError: ERR.NOT_LOGGED_IN,
+      done: (res && res.done) || 0,
+      total: (res && res.total) || Morning.MORNING_IDS.length
+    });
+    return recordMorning(Object.assign({ trigger, done: res && res.done, total: res && res.total }, outcome));
+  } catch (e) {
+    return recordMorning({ ok: false, reason: 'error', trigger, detail: (e && e.message) || String(e) });
+  }
+}
+
+/** Chrome was closed at the hour, or the alarm was lost: catch up once. */
+async function morningCatchUp() {
+  if (!(await morningEnabled())) return;
+  const { morningLast } = await chrome.storage.local.get('morningLast');
+  if (Morning.morningDue(Date.now(), morningLast && morningLast.day)) await runMorning('startup');
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm && alarm.name === Morning.MORNING_ALARM) runMorning('alarm');
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensureMorningAlarm().then(morningCatchUp, () => {});
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Addressed to the offscreen writer, not to us. sendMessage() reaches every
   // context in the extension, including this one, and whichever answers first
@@ -3157,6 +3241,7 @@ chrome.runtime.onInstalled.addListener((details) => {
     }
   });
   chrome.storage.local.remove('updateCache'); // force a fresh check
+  ensureMorningAlarm().catch(() => {});
   // A run cannot survive an extension reload; clear any stale "running" flag.
   chrome.storage.local.get('runState').then((s) => {
     if (s.runState && s.runState.running) {

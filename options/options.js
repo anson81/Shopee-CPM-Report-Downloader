@@ -210,8 +210,11 @@ const plOn = document.getElementById('push-on');
 const plOrigin = document.getElementById('pl-origin');
 const plSaved = document.getElementById('pl-saved');
 
+const morningOn = document.getElementById('morning-on');
+
 async function loadProfitLens() {
-  const stored = await chrome.storage.local.get(['profitLensOrigin', 'pushToProfitLens']);
+  const stored = await chrome.storage.local.get(['profitLensOrigin', 'pushToProfitLens', 'morningRefresh']);
+  morningOn.checked = stored.morningRefresh !== false;
   plOn.checked = typeof stored.pushToProfitLens === 'boolean' ? stored.pushToProfitLens : true;
   plOrigin.value = stored.profitLensOrigin || PL_DEFAULT_ORIGIN;
 }
@@ -228,6 +231,8 @@ document.getElementById('save-pl').addEventListener('click', async () => {
   }
   plOrigin.value = origin;
   await chrome.storage.local.set({ profitLensOrigin: origin, pushToProfitLens: plOn.checked });
+  // Through the worker, so the alarm is set or cleared at once.
+  await chrome.runtime.sendMessage({ type: 'setMorningRefresh', on: morningOn.checked });
   plSaved.textContent = 'Saved';
   plSaved.hidden = false;
   setTimeout(() => (plSaved.hidden = true), 2000);
